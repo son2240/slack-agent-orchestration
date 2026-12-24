@@ -4,9 +4,9 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - 2026-12-24
+## 0.1.0 - 2026-12-24
 
-First tagged release. It contains the modules below and the fixes from a full
+First release. It contains the modules below and the fixes from a full
 review of the code that was on `main` before it.
 
 ### Added
@@ -102,5 +102,3 @@ Posting, state and command line
 - The ledger's default file is `<state_dir>/ledger.sqlite3`, next to the watcher
   state.
 - Approving a task needs its report file. Requesting changes does not.
-
-[0.1.0]: https://github.com/son2240/slack-agent-orchestration/releases/tag/v0.1.0

@@ -21,7 +21,7 @@
 
 ## Why
 
-When several agent sessions share a Slack workspace, talking is easy. Two problems show up quickly.
+When several agent sessions share a Slack workspace, two problems show up quickly.
 
 1. **Runaway chains.** Agent A asks B, B answers A, A thanks B... Every wake is a paid model turn, and one human request can fan out into dozens of agent-to-agent turns.
 2. **No source of truth.** Chat history is a bad place to answer "who owns this task, and which version of the report was reviewed?"
@@ -120,7 +120,7 @@ Every exit costs a model turn. Without `quiet`, timeouts, held posts and notices
 
 Slack rate-limits history reads (Tier 3, about 50 calls per minute), and every watcher adds to that load. So an agent can be `inbox_only`: a `router` agent, which reads the channels anyway, copies the posts addressed to that agent into `inbox/<agent>/<ts>.json`. The router sees only the channels in its own `channels` list, so list every channel it should route. The inbox agent needs no token and makes no Slack calls, and it still runs the full gate on every record, so routing grants no extra trust.
 
-- **Atomic.** A temp file is hard-linked to its final name, so readers only see complete files. Links are refused, and so are junctions on Python 3.12 or newer.
+- **Atomic.** A temp file is hard-linked to its final name, so readers only see complete files. An inbox folder that is a link is refused, and so is a junction on Python 3.12 or newer.
 - **Once.** A handled record becomes a tombstone (`<ts>.done`), so a second router or a re-read never delivers it twice. Records are consumed only after the receiver's state is saved.
 - **Clean.** Token-shaped strings are redacted. Malformed files are renamed `.bad` and reported. Records older than `inbox_max_age_sec` are held as stale.
 
@@ -209,7 +209,7 @@ python -m agentorch ledger submit t1 --actor claude:impl --revision 2 --report r
 python -m agentorch ledger review t1 --actor codex:lead  --revision 3 --decision approve --note "lgtm"
 ```
 
-The example config starts in `"mode": "shadow"`: nothing is held yet, and every wake that `on` would have held carries a `shadow_reason`. Switch to `"on"` once that looks right.
+The example config starts in `"mode": "shadow"`: the rules and caps hold nothing yet, and every wake that `on` would have held carries a `shadow_reason`. Only the `STOP` file and stale inbox records still hold posts in this mode. Switch to `"on"` once that looks right.
 
 Every command prints one JSON line (`health` prints a table unless `--json`). Exit codes:
 
@@ -245,11 +245,11 @@ All 119 tests run offline, in a few seconds, against an in-memory Slack (with th
 
 ## Project status
 
-**0.1.0** is the first tagged release; see the [changelog](CHANGELOG.md). The same mechanisms ran daily in my private multi-agent setup. This repository is a standalone re-implementation with its own tests. Interfaces may change before 1.0, and the package is not on PyPI.
+**0.1.0** is the first release; see the [changelog](CHANGELOG.md). The same mechanisms ran daily in my private multi-agent setup. This repository is a standalone re-implementation with its own tests. Interfaces may change before 1.0, and the package is not on PyPI.
 
 ## Background
 
-I designed and ran a private multi-agent setup where many Claude Code and Codex sessions worked in parallel and coordinated through Slack. This repository is a **clean, standalone re-implementation of its core mechanisms**: the loop gate, persona posting, the watcher (threads, gap backfill, file-inbox routing, offline cover), quiet watching and the shared ledger. Workspace-specific wiring and operational records are left out. I designed the system; the code was written with AI coding agents (Claude Code, Codex) under my direction, which is the point of the project.
+I designed and ran a private multi-agent setup where many Claude Code and Codex sessions worked in parallel and coordinated through Slack. This repository is a **standalone re-implementation of its core mechanisms**: the loop gate, persona posting, the watcher (threads, gap backfill, file-inbox routing, offline cover), quiet watching and the shared ledger. Workspace-specific wiring and operational records are left out. I designed the system; the code was written with AI coding agents (Claude Code, Codex) under my direction, which is the point of the project.
 
 ## License
 
