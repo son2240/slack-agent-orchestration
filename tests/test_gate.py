@@ -47,6 +47,12 @@ class Targets(unittest.TestCase):
     def test_code_is_ignored(self):
         self.assertEqual(gate.targets("see `-> [impl]` and ```-> [rev]```"), set())
 
+    def test_slack_escaping_is_read_as_typed(self):
+        self.assertEqual(gate.targets("-&gt; [impl] please check"), {"impl"})  # Slack sends a typed -> like this
+        self.assertEqual(gate.targets("-&amp;gt; [impl]"), set())  # someone typed "-&gt;" literally
+        self.assertTrue(gate.is_urgent("-&gt; [lead] [URGENT] build broken"))
+        self.assertFalse(gate.is_urgent("the `[urgent]` tag, quoted"))
+
 
 class Decide(unittest.TestCase):
     def setUp(self):
@@ -66,6 +72,16 @@ class Decide(unittest.TestCase):
     def test_missing_or_forged_metadata_is_held(self):
         self.assertEqual(self.d({"text": "-> [impl] hi"})["reason"], "no_metadata")
         self.assertEqual(self.d(msg("rev", 0))["reason"], "metadata_mismatch")  # posted as lead, claims rev
+
+    def test_depth_must_be_numeric_zero(self):
+        for bad in (False, "0", None, [], -1):
+            m = {"text": "-> [impl] hi", "metadata": {"event_type": gate.EVENT_TYPE,
+                                                       "event_payload": {"depth": bad, "agent": "lead"}}}
+            self.assertEqual(self.d(m)["reason"], "depth", bad)
+
+    def test_urgent_needs_verified_metadata(self):
+        r = self.d({"text": "-> [lead] [urgent] x"}, poster="impl", me="lead")
+        self.assertEqual((r["action"], r["urgent"], r["reason"]), ("hold", False, "no_metadata"))
 
     def test_kill_switch_beats_everything(self):
         self.assertEqual(self.d(msg("lead", 0), kill=True)["reason"], "kill_switch")

@@ -40,6 +40,10 @@ class Flow(unittest.TestCase):
         self.assertEqual([(e["kind"], e["reason"]) for e in ev], [("held", "depth")])
         self.assertEqual(state.read(self.cfg.state_dir, "lead")["held"][-1]["from"], "impl")
 
+    def test_arrow_escaped_by_slack_still_addresses_the_agent(self):
+        self.slack.human("C1", "-&gt; [impl] please fix the typo")  # how Slack delivers a typed "->"
+        self.assertEqual([e["kind"] for e in self.scan("impl")], ["human_message"])  # C1 is not impl's home
+
     def test_new_human_message_resets_depth(self):
         self.slack.human("C1", "-> [impl] fix the typo")
         self.assertEqual(self.scan("impl")[0]["kind"], "human_message")

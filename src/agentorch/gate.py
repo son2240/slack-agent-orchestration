@@ -32,13 +32,26 @@ from .config import Config
 EVENT_TYPE = "agentorch_chain"
 TARGET_RE = re.compile(r"(?:→|->)\s*\[([a-z][a-z0-9_-]{0,31})\]", re.I)
 CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
+ENTITIES = (("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"))  # Slack escapes these three; &amp; goes last
 URGENT_TAG = "[urgent]"
 HELD_MARK = "\n:link: depth 1 (held: will not wake the receiver)"
 
 
+def plain(text: str) -> str:
+    """Message text as typed, without code spans. Slack delivers a typed `->` as `-&gt;`."""
+    for entity, char in ENTITIES:
+        text = text.replace(entity, char)
+    return CODE_RE.sub(" ", text)
+
+
 def targets(text: str) -> set[str]:
     """Agent names addressed with `-> [name]`, ignoring code spans."""
-    return {t.lower() for t in TARGET_RE.findall(CODE_RE.sub(" ", text or ""))}
+    return {t.lower() for t in TARGET_RE.findall(plain(text or ""))}
+
+
+def is_urgent(text: str) -> bool:
+    """Does the text carry the [urgent] tag outside code spans?"""
+    return URGENT_TAG in plain(text or "").lower()
 
 
 def sender_depth(state: dict | None, now: float, limits: dict) -> tuple[int, str]:
@@ -77,7 +90,7 @@ def payload_depth(msg: dict, poster: str) -> tuple[int, str]:
     if p.get("agent") != poster:
         return 1, "metadata_mismatch"
     d = p.get("depth")
-    if d == 0:
+    if isinstance(d, (int, float)) and not isinstance(d, bool) and d == 0:  # not False, not "0"
         return 0, "ok"
     return 1, "depth"
 
@@ -103,10 +116,9 @@ def decide(msg: dict, poster: str, me: str, cfg: Config, states: dict[str, dict]
     Returns {"action": "wake"|"hold", "reason", "depth", "urgent"[, "shadow_reason"]}."""
     now = now or time.time()
     lim = cfg.limits
-    text = msg.get("text") or ""
     depth, why = payload_depth(msg, poster)
     verified = why in ("ok", "depth")
-    urgent = verified and cfg.agent(me).coordinator and URGENT_TAG in CODE_RE.sub(" ", text).lower()
+    urgent = verified and cfg.agent(me).coordinator and is_urgent(msg.get("text") or "")
     out = {"urgent": urgent, "depth": depth}
 
     if kill_switch if kill_switch is not None else cfg.kill_switch.exists():
