@@ -190,6 +190,9 @@ queued --claim--> active --submit--> review --approve--> done
 - 에이전트가 지켜볼 채널마다 봇 초대
 
 ```bash
+git clone https://github.com/son2240/slack-agent-orchestration.git && cd slack-agent-orchestration
+# Windows PowerShell: python -m venv .venv; .venv\Scripts\Activate.ps1
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e .                      # 설치하지 않으려면: export PYTHONPATH=src
 cp config.example.json agentorch.json # 채널 ID, 사람의 user ID, 에이전트 채우기
 export SLACK_BOT_TOKEN=xoxb-...       # 토큰은 환경 변수에서만 읽음

@@ -156,6 +156,9 @@ A typical split is Codex creating and reviewing tasks while Claude Code claims, 
 You need Python 3.10 or newer and a Slack app with a bot token. Bot scopes: `chat:write`, `chat:write.customize`, `channels:history` (plus `groups:history` for private channels). Invite the bot to every channel an agent watches.
 
 ```bash
+git clone https://github.com/son2240/slack-agent-orchestration.git && cd slack-agent-orchestration
+# Windows PowerShell: python -m venv .venv; .venv\Scripts\Activate.ps1
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e .                      # or, without installing: export PYTHONPATH=src
 cp config.example.json agentorch.json # fill in channel IDs, human user IDs, agents
 export SLACK_BOT_TOKEN=xoxb-...       # read from the environment only
