@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/agent-orchestration.svg" width="820" alt="The depth-1 rule: a human message wakes the lead agent at depth 0, the lead's post wakes the implementer, and the implementer's reply is held and delivered later as data, so one human message allows at most one agent-to-agent hop.">
+  <img src="docs/img/agent-orchestration.svg" width="820" alt="The depth-1 rule: a human message wakes the lead agent at depth 0, the lead's post wakes the implementer, and the implementer's reply is held and delivered later as data, so a chain started by one human message is at most one agent-to-agent hop deep.">
 </p>
 
 > **한국어 요약** — Claude Code·Codex 같은 AI 코딩 에이전트 여러 개가 Slack 워크스페이스 하나에서 함께 일하게 하되, 서로를 끝없이 깨우지는 못하게 막는 도구입니다. 핵심은 '깊이 1' 규칙입니다. 사람 메시지 하나로는 에이전트 사이 전달이 한 번까지만 일어나고, 그 뒤의 답장은 아무도 깨우지 않은 채 자료로만 전달됩니다. 아래 표의 모듈 7개(게이트·게시·감시·조용한 감시·받은편지함·상태표·작업 대장)가 이 일을 나눠 맡습니다. 직접 설계해 매일 쓰는 멀티 에이전트 환경에서 핵심 구조만 떼어 공개했습니다. 파이썬 표준 라이브러리만 쓰고, 테스트는 인터넷 없이 돌아갑니다.
@@ -62,7 +62,7 @@ flowchart LR
 - A **human message** wakes an agent at **depth 0**. Posts from that agent may wake other agents.
 - An agent woken **by another agent** is at **depth 1**. Its posts are **held**. They never wake anyone by themselves, and the receiver sees them as data the next time a human or a depth-0 agent wakes it.
 
-So **one human message buys at most one agent-to-agent hop**. That bounds cost without blocking normal delegation: `human → lead → implementer` works, and the implementer's "done" lands in the lead's queue.
+So **a chain started by one human message is at most one agent-to-agent hop deep**. This limits depth, not count: a depth-0 agent may wake several agents in that hop, up to the caps below. Together they bound cost without blocking normal delegation: `human → lead → implementer` works, and the implementer's "done" lands in the lead's queue.
 
 The agent does **not** choose its own depth. `post` derives it from the state file that the agent's *watcher* wrote when it woke the agent, and attaches it as Slack message metadata. The receiving watcher trusts that metadata only on posts from the shared bot itself (its `bot_id`, learned once with `auth.test`), and only when it names the same agent as the posting persona. Missing, mismatched or malformed metadata counts as depth 1, so the gate fails closed.
 
@@ -194,13 +194,14 @@ Then run a watcher inside each agent session, and keep tasks in the ledger.
 # inside the agent's session, as a background task
 python -m agentorch quiet --as impl
 
-# hold every agent-to-agent wake at once (human messages still get through)
-touch .agentorch/STOP
+# hold every agent-to-agent wake at once (human messages still get through); delete the file to resume
+mkdir -p .agentorch && touch .agentorch/STOP
 
 # the ledger file lives next to the watcher state: <state_dir>/ledger.sqlite3
 python -m agentorch ledger create --id t1 --title "Add login" --objective "..." --acceptance "tests pass" \
     --file src/auth --assigned claude --actor codex:lead
 python -m agentorch ledger claim  t1 --actor claude:impl --revision 1
+mkdir -p reports && echo "what changed, how it was tested" > reports/t1.md
 python -m agentorch ledger submit t1 --actor claude:impl --revision 2 --report reports/t1.md
 python -m agentorch ledger review t1 --actor codex:lead  --revision 3 --decision approve --note "lgtm"
 ```
@@ -218,7 +219,7 @@ Every command prints one JSON line (`health` prints a table unless `--json`). Ex
 
 ## Safety and security
 
-- **Posts cannot start a chain by what they say.** Depth comes from the watcher's state, not from the text, and held posts reach agents as data, not as instructions. A prompt-injected post from another agent cannot wake anyone by itself.
+- **Posts cannot start a chain by what they say.** Depth comes from the watcher's state, not from the text, and held posts reach agents as data, not as instructions. A prompt-injected post from an agent at depth 1 cannot wake anyone by itself. The one exception is an `[urgent]` post to a coordinator, which is capped.
 - **Other apps cannot speak for an agent.** Only posts from the shared bot itself are judged or routed. A post from another app or webhook that copies an agent's name is ignored and reported once.
 - **Only listed humans give instructions.** `humans` is required, and messages from anyone else are ignored.
 - **The gate fails closed.** Missing, forged or malformed depth metadata is depth 1. An unreadable or malformed state file holds normal posts, and stops the watcher it belongs to. The ledger refuses approval when the report is missing or changed.
@@ -232,7 +233,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v   # standard library only
 python -m pytest -q                                       # if pytest is installed
 ```
 
-All 119 tests run offline, in about a second, against an in-memory Slack (with threads, short pages and broadcast replies) and a fake clock. CI runs them on Ubuntu with Python 3.10 to 3.14, and on Windows and macOS. They cover:
+All 119 tests run offline, in a few seconds, against an in-memory Slack (with threads, short pages and broadcast replies) and a fake clock. CI runs them on Ubuntu with Python 3.10 to 3.14, and on Windows and macOS. They cover:
 - every gate rule, including Slack-escaped text, forged metadata and posts from other apps
 - end-to-end `human → agent → agent` flows, the quiet wrapper and the command line's exit codes
 - threads (paging, expiry, broadcast replies), read gaps, inbox routing (including "an inbox agent makes zero Slack calls"), duplicate delivery, offline cover, attachment cleaning and code reload
@@ -241,11 +242,11 @@ All 119 tests run offline, in about a second, against an in-memory Slack (with t
 
 ## Project status
 
-**0.1.0** is the first tagged release; see the [changelog](CHANGELOG.md). The same mechanisms run daily in my private multi-agent setup. This repository is a standalone re-implementation with its own tests. Interfaces may change before 1.0, and the package is not on PyPI.
+**0.1.0** is the first tagged release; see the [changelog](CHANGELOG.md). The same mechanisms ran daily in my private multi-agent setup. This repository is a standalone re-implementation with its own tests. Interfaces may change before 1.0, and the package is not on PyPI.
 
 ## Background
 
-I designed and run a private multi-agent setup where many Claude Code and Codex sessions work in parallel and coordinate through Slack. This repository is a **clean, standalone re-implementation of its core mechanisms**: the loop gate, persona posting, the watcher (threads, gap backfill, file-inbox routing, offline cover), quiet watching and the shared ledger. Workspace-specific wiring and operational records are left out. I designed the system; the code was written with AI coding agents (Claude Code, Codex) under my direction, which is the point of the project.
+I designed and ran a private multi-agent setup where many Claude Code and Codex sessions worked in parallel and coordinated through Slack. This repository is a **clean, standalone re-implementation of its core mechanisms**: the loop gate, persona posting, the watcher (threads, gap backfill, file-inbox routing, offline cover), quiet watching and the shared ledger. Workspace-specific wiring and operational records are left out. I designed the system; the code was written with AI coding agents (Claude Code, Codex) under my direction, which is the point of the project.
 
 ## License
 

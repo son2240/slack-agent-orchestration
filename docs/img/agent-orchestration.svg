@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 600" role="img" aria-labelledby="t d">
   <title id="t">The depth-1 rule</title>
-  <desc id="d">A human message wakes the lead agent at depth 0. The lead's post wakes the implementer at depth 1. The implementer's reply is held and delivered later as data, so one human message allows at most one agent-to-agent hop.</desc>
+  <desc id="d">A human message wakes the lead agent at depth 0. The lead's post wakes the implementer at depth 1. The implementer's reply is held and delivered later as data, so a chain started by one human message is at most one agent-to-agent hop deep.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1f5fbf"/></marker>
     <marker id="h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b42318"/></marker>
   </defs>
   <rect width="1400" height="600" fill="#f6f7f9"/>
   <g font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif" text-anchor="middle">
-    <text x="700" y="96" font-size="34" font-weight="700" fill="#16181d">1 human message → at most 1 agent-to-agent hop</text>
+    <text x="700" y="96" font-size="34" font-weight="700" fill="#16181d">1 human message → an agent-to-agent chain at most 1 hop deep</text>
 
     <rect x="80" y="170" width="280" height="140" rx="24" fill="#ffffff" stroke="#c9ced6" stroke-width="2"/>
     <text x="220" y="232" font-size="36" font-weight="700" fill="#16181d">Human</text>
