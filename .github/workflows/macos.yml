@@ -1,0 +1,25 @@
+# Kept apart from test.yml: when GitHub has no macOS machine free, it cancels the job after 15 minutes.
+# That says nothing about the code, so it should not turn the tests badge red.
+name: tests on macOS
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: macos-latest / py3.14
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Run the tests (standard library only, offline)
+        run: python -m unittest discover -s tests -v
+        env:
+          PYTHONPATH: src
