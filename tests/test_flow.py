@@ -64,6 +64,16 @@ class Flow(unittest.TestCase):
                                           "text": "-> [lead] hi"})
         self.assertEqual(self.scan("lead"), [])
 
+    def test_shadow_mode_wakes_but_reports_what_it_would_hold(self):
+        self.cfg.limits["mode"] = "shadow"
+        self.slack.human("C2", "-> [impl] go")
+        self.scan("impl")
+        self.say("impl", "C1", "-> [rev] check")
+        self.scan("rev")
+        self.say("rev", "C1", "-> [lead] fyi")  # depth 1: `on` would hold this
+        ev = [(e["kind"], e["reason"], e.get("shadow_reason")) for e in self.scan("lead")]
+        self.assertEqual(ev, [("agent_request", "shadow", "depth")])
+
     def test_identity_check(self):
         cfg = make_config(impl={"session_id": "s-123"})
         with self.assertRaises(post.IdentityError):

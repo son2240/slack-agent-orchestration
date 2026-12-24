@@ -189,6 +189,35 @@ class OfflineCover(Base):
         self.scan("impl")
         self.assertEqual(self.scan("lead"), [])
 
+    def test_unaddressed_message_in_an_offline_agents_home_is_covered(self):
+        self.slack.human("C2", "anyone around?")  # C2 is impl's home channel; no target
+        self.clock.sleep(self.cfg.watch["liveness_sec"] + 1)
+        self.assertEqual([(e["kind"], e["for"]) for e in self.scan("lead")], [("offline_cover", "impl")])
+
+    def test_router_addressed_together_with_an_offline_agent_covers_it(self):
+        self.slack.human("C1", "-> [lead] -> [impl] sync up")
+        self.clock.sleep(self.cfg.watch["liveness_sec"] + 1)
+        ev = sorted((e["kind"], e.get("for", "")) for e in self.scan("lead"))
+        self.assertEqual(ev, [("human_message", ""), ("offline_cover", "impl")])
+
+
+class HumanActivity(Base):
+    def test_late_read_does_not_reset_the_absent_pause(self):
+        self.slack.human("C1", "-> [lead] plan the release")  # then lead's watcher is offline for hours
+        self.clock.sleep(self.cfg.limits["user_absent_pause_sec"] + 60)
+        self.assertEqual([e["kind"] for e in self.scan("lead")], ["human_message"])  # still delivered
+        self.say("lead", "C2", "-> [impl] step 1")  # depth 0, but no human has posted for hours
+        self.assertEqual([(e["kind"], e["reason"]) for e in self.scan("impl")], [("held", "user_absent")])
+
+    def test_first_run_uses_slack_time_not_the_local_clock(self):
+        clock = Clock()
+        slack, cfg = FakeSlack(clock), make_config()
+        slack.human("C2", "an old message")
+        watch.scan(cfg, slack, "impl", clock() + 300)  # this machine's clock runs 5 minutes ahead
+        clock.sleep(1)
+        slack.human("C2", "-> [impl] a new one")
+        self.assertEqual([e["text"] for e in watch.scan(cfg, slack, "impl", clock() + 301)], ["-> [impl] a new one"])
+
 
 class Impostors(Base):
     def setUp(self):

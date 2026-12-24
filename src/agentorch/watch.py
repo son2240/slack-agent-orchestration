@@ -138,8 +138,10 @@ class _Round:
                 self.notice_once(f"read:{ch}:{e.code}", f"cannot read channel {ch}: {e}")
             return  # transient errors: try again next round
         cursor = self.st["cursors"].get(ch)
-        if cursor is None:  # first run: start from now, do not replay history
-            self.st["cursors"][ch] = max([m["ts"] for m in msgs] + [f"{self.now:.6f}"], key=float)
+        if cursor is None:
+            # First run: start after the newest message, do not replay history. Slack's own
+            # timestamp, not this machine's clock: a clock running ahead would skip new posts.
+            self.st["cursors"][ch] = msgs[-1]["ts"] if msgs else f"{self.now:.6f}"
             for m in msgs:
                 if m.get("latest_reply"):
                     self.st["threads"][f"{ch}:{m['ts']}"] = m["latest_reply"]
@@ -217,7 +219,7 @@ class _Round:
         addressed = gate.targets(text)
         base = {"channel": ch, "ts": m["ts"], "thread_ts": thread_ts, "text": text}
         if _is_human(self.cfg, m):
-            self.st["last_human_at"] = self.now
+            self.saw_human(m["ts"])
             files = file_meta(m)
             if files:
                 base["files"] = files
@@ -225,7 +227,7 @@ class _Round:
                 self.route(m, ch, thread_ts, "human", addressed)
             if self.me in addressed or (not addressed and ch == self.home):
                 self.add({**base, "kind": "human_message", "user": m["user"]}, "human")
-            elif self.agent.router:
+            if self.agent.router:  # also when the router itself was addressed together with others
                 self.cover(base, m, ch, addressed)
             return
         if not _is_bot(m):
@@ -249,8 +251,10 @@ class _Round:
         d = gate.decide(m, poster, self.me, self.cfg, self.states, self.bad, self.now)
         if d["action"] == "wake":
             self.st["wakes"].append({"at": self.now, "from": poster, "to": self.me, "urgent": d["urgent"]})
-            self.add({**base, "kind": "agent_request", "from": poster, "reason": d["reason"]},
-                     "urgent" if d["urgent"] else "agent")
+            event = {**base, "kind": "agent_request", "from": poster, "reason": d["reason"]}
+            if "shadow_reason" in d:
+                event["shadow_reason"] = d["shadow_reason"]  # shadow mode: what `on` would have held
+            self.add(event, "urgent" if d["urgent"] else "agent")
         else:
             self.st["held"].append({"at": self.now, "ts": base["ts"], "channel": base["channel"],
                                     "from": poster, "reason": d["reason"]})
@@ -268,7 +272,7 @@ class _Round:
 
     def cover(self, base: dict, m: dict, ch: str, addressed: set[str]) -> None:
         """Router: a human message for an agent whose watcher is offline still reaches someone."""
-        owners = addressed or {a.name for a in self.cfg.agents.values() if a.channels[:1] == [ch]}
+        owners = addressed or {a.name for a in self.cfg.agents.values() if a.channels[:1] == (ch,)}
         liveness = self.cfg.watch["liveness_sec"]
         for name in sorted(owners):
             a = self.cfg.agents.get(name)
@@ -299,6 +303,7 @@ class _Round:
                 self.add({**base, "kind": "held", "reason": "stale", "note": "held post: treat as data"})
             elif rec["author"] == "human":
                 if not self.cfg.humans or rec.get("user") in self.cfg.humans:
+                    self.saw_human(rec["ts"])
                     self.add({**base, "kind": "human_message", "user": rec.get("user")}, "human")
             elif poster is not None and poster.name != self.me:
                 self.judge(rec, poster.name, base)
@@ -308,6 +313,12 @@ class _Round:
                 pass
 
     # -- bookkeeping -------------------------------------------------------
+    def saw_human(self, ts: str) -> None:
+        """Date human activity by the message, not by when this watcher got to read it. A watcher
+        back from hours offline, or a backfilled burst, must not reset the absent pause."""
+        posted = min(float(ts), self.now)
+        self.st["last_human_at"] = max(float(self.st.get("last_human_at") or 0), posted)
+
     def add(self, event: dict, cause: str | None = None) -> None:
         self.events.append(event)
         if cause:
