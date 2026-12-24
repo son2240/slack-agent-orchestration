@@ -39,18 +39,22 @@
   },
   "limits": {
     "mode": "shadow",
+    "human_wake_ttl_sec": 10800,
     "pingpong_sec": 600,
     "user_absent_pause_sec": 10800,
     "receiver_per_hour": 6,
     "sender_per_hour": 3,
     "sender_per_day": 15,
     "global_per_hour": 30,
-    "global_per_day": 120
+    "global_per_day": 120,
+    "urgent_per_hour": 3,
+    "urgent_per_day": 10
   },
   "watch": {
     "history_window": 30,
     "backfill_calls": 4,
     "liveness_sec": 180,
-    "inbox_max_age_sec": 86400
+    "inbox_max_age_sec": 86400,
+    "thread_keep_sec": 604800
   }
 }

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 600" role="img" aria-labelledby="t d">
+  <title id="t">The depth-1 rule</title>
+  <desc id="d">A human message wakes the lead agent at depth 0. The lead's post wakes the implementer at depth 1. The implementer's reply is held and delivered later as data, so one human message allows at most one agent-to-agent hop.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1f5fbf"/></marker>
+    <marker id="h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b42318"/></marker>
+  </defs>
+  <rect width="1400" height="600" fill="#f6f7f9"/>
+  <g font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif" text-anchor="middle">
+    <text x="700" y="96" font-size="34" font-weight="700" fill="#16181d">1 human message → at most 1 agent-to-agent hop</text>
+
+    <rect x="80" y="170" width="280" height="140" rx="24" fill="#ffffff" stroke="#c9ced6" stroke-width="2"/>
+    <text x="220" y="232" font-size="36" font-weight="700" fill="#16181d">Human</text>
+    <text x="220" y="274" font-size="22" fill="#5b6270">posts in Slack</text>
+
+    <rect x="560" y="170" width="280" height="140" rx="24" fill="#ffffff" stroke="#1f5fbf" stroke-width="3"/>
+    <text x="700" y="232" font-size="36" font-weight="700" fill="#16181d">Lead agent</text>
+    <text x="700" y="274" font-size="22" fill="#5b6270">Codex · depth 0</text>
+
+    <rect x="1040" y="170" width="280" height="140" rx="24" fill="#ffffff" stroke="#1f5fbf" stroke-width="3"/>
+    <text x="1180" y="232" font-size="36" font-weight="700" fill="#16181d">Implementer</text>
+    <text x="1180" y="274" font-size="22" fill="#5b6270">Claude Code · depth 1</text>
+
+    <line x1="366" y1="240" x2="548" y2="240" stroke="#1f5fbf" stroke-width="5" marker-end="url(#a)"/>
+    <text x="457" y="222" font-size="24" font-weight="600" fill="#1f5fbf">wake</text>
+    <line x1="846" y1="240" x2="1028" y2="240" stroke="#1f5fbf" stroke-width="5" marker-end="url(#a)"/>
+    <text x="937" y="222" font-size="24" font-weight="600" fill="#1f5fbf">wake</text>
+
+    <path d="M1180 316 C1180 470 700 470 700 326" fill="none" stroke="#b42318" stroke-width="4" stroke-dasharray="14 10" marker-end="url(#h)"/>
+    <rect x="850" y="406" width="180" height="54" rx="27" fill="#fef3f2" stroke="#b42318" stroke-width="2"/>
+    <text x="940" y="442" font-size="26" font-weight="700" fill="#b42318">HELD</text>
+    <text x="940" y="502" font-size="24" fill="#5b6270">reply arrives later as data and wakes no one</text>
+
+    <text x="700" y="566" font-size="21" fill="#5b6270" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">+ hourly/daily caps · STOP kill switch · absent pause · shadow mode</text>
+  </g>
+</svg>
