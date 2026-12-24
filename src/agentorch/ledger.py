@@ -15,10 +15,14 @@ Guarantees:
     only an actor of that provider can claim it. Actors look like "claude:impl-1".
   * Separation of duties: the reviewer can never be the owner.
   * File scopes: a task declares the paths it will touch; claiming is refused if an
-    active or in-review task already holds an overlapping path.
-  * Reports are pinned by SHA-256 at submit time, so the reviewer reviews exactly
-    the bytes that were submitted.
+    active or in-review task already holds an overlapping path. Scopes are relative
+    to the repository and compared case-insensitively.
+  * Reports are pinned by SHA-256 (and absolute path) at submit time. Approval is
+    refused if the file is missing or changed, so the reviewer approves exactly the
+    bytes that were submitted. Requesting changes is always possible.
   * Every transition is appended to an event history.
+  * Writers are serialized (BEGIN IMMEDIATE); the schema version is kept in
+    PRAGMA user_version, and a newer ledger is refused instead of misread.
 """
 from __future__ import annotations
 
@@ -27,8 +31,9 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
+SCHEMA_VERSION = 1
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, objective TEXT NOT NULL, acceptance TEXT NOT NULL,
@@ -63,17 +68,27 @@ def provider(actor: str) -> str:
 
 
 def norm_scope(raw: str) -> str:
-    p = PurePosixPath(raw.replace("\\", "/").strip())
-    if p.is_absolute() or ".." in p.parts:
+    """A repository-relative path in POSIX form. Absolute paths, drives (C:\\x, C:x), UNC
+    shares and '..' are refused: a lock on them would never overlap the paths agents edit."""
+    text = raw.replace("\\", "/").strip()
+    p = PurePosixPath(text)
+    if p.is_absolute() or ".." in p.parts or PureWindowsPath(text).drive:
         raise LedgerError("bad_scope", raw)
     s = str(p)
     return "" if s == "." else s
 
 
 def overlaps(a: str, b: str) -> bool:
+    """Case-insensitive: on Windows and macOS src/Auth and src/auth are one folder, and a false
+    conflict only delays a claim while a missed one lets two agents edit the same files."""
+    a, b = a.casefold(), b.casefold()
     if a == "" or b == "":
         return True  # whole repository
     return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 class Ledger:
@@ -81,7 +96,13 @@ class Ledger:
         self.db = Path(db)
         self.db.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as con:
+            version = con.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise LedgerError("schema_too_new", f"{self.db} is schema v{version}; "
+                                                    f"this agentorch reads up to v{SCHEMA_VERSION}")
             con.executescript(SCHEMA)
+            if version < SCHEMA_VERSION:  # new file, or one made before versioning: same tables
+                con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     @contextmanager
     def _connect(self):
@@ -148,7 +169,8 @@ class Ledger:
         with self._tx() as con:
             if con.execute("SELECT 1 FROM tasks WHERE id=?", (task_id,)).fetchone():
                 raise LedgerError("exists", task_id)
-            con.execute("INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            con.execute("INSERT INTO tasks (id, title, objective, acceptance, files, assigned, owner, state, "
+                        "revision, report, report_sha256, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (task_id, title, objective, acceptance, json.dumps(scopes), assigned, None, "queued", 1,
                          None, None, now, now))
             self._event(con, task_id, actor, "create", title, 1)
@@ -181,19 +203,22 @@ class Ledger:
                 self._need_owner(owner, actor)
                 if not report:
                     raise LedgerError("no_report")
-                data = Path(report).read_bytes()
-                upd = {"state": "review", "report": report, "report_sha256": hashlib.sha256(data).hexdigest()}
+                path = Path(report).resolve()  # absolute: the reviewer may work from another directory
+                try:
+                    digest = _sha256(path)
+                except OSError as e:
+                    raise LedgerError("report_unreadable", f"{report}: {e.strerror or e}") from None
+                upd = {"state": "review", "report": str(path), "report_sha256": digest}
             elif action == "review":
                 self._need(st, "review")
                 if actor == owner:
                     raise LedgerError("self_review", "the owner cannot review their own task")
                 if decision not in ("approve", "changes"):
                     raise LedgerError("bad_decision", str(decision))
-                if Path(t["report"]).exists() and \
-                        hashlib.sha256(Path(t["report"]).read_bytes()).hexdigest() != t["report_sha256"]:
-                    raise LedgerError("report_changed", "the report changed after submit")
+                if decision == "approve":  # sending a task back needs no report, so it can never get stuck
+                    self._check_report(t)
                 upd = {"state": "done"} if decision == "approve" else {"state": "active"}
-                note = f"{decision}: {note}".rstrip(": ")
+                note = f"{decision}: {note}" if note else decision
             else:
                 raise LedgerError("bad_action", action)
             upd["revision"] = revision + 1
@@ -214,6 +239,18 @@ class Ledger:
     def _need_owner(owner, actor):
         if owner != actor:
             raise LedgerError("not_owner", f"owned by {owner}")
+
+    @staticmethod
+    def _check_report(t: dict):
+        """Approve only the exact bytes that were submitted; a missing file is not approvable."""
+        try:
+            digest = _sha256(Path(t["report"]))
+        except OSError:
+            raise LedgerError("report_missing", f"{t['report']} cannot be read; "
+                                                "request changes so the owner submits again") from None
+        if digest != t["report_sha256"]:
+            raise LedgerError("report_changed", "the report changed after submit; "
+                                                "request changes so the owner submits again")
 
     def _check_scope(self, con, t: dict):
         for r in con.execute("SELECT id, files FROM tasks WHERE state IN (?,?) AND id<>?", (*HOLDING, t["id"])):
