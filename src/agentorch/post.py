@@ -32,6 +32,12 @@ def check_identity(cfg: Config, agent_name: str, env=None) -> None:
         raise IdentityError(f"caller is not the registered session for agent {agent.name!r}")
 
 
+def _held_targets(cfg: Config, text: str) -> set[str]:
+    """Agents a depth-1 post will not wake: all its targets, except coordinators addressed with [urgent]."""
+    urgent = gate.is_urgent(text)
+    return {t for t in gate.targets(text) if not (urgent and t in cfg.agents and cfg.agents[t].coordinator)}
+
+
 def build_payload(cfg: Config, agent_name: str, channel: str, text: str, thread_ts: str | None = None,
                   now: float | None = None, env=None) -> tuple[dict, int]:
     now = now or time.time()
@@ -42,7 +48,7 @@ def build_payload(cfg: Config, agent_name: str, channel: str, text: str, thread_
     except state.Unreadable:
         st = None
     depth, cause = gate.sender_depth(st, now, cfg.limits)
-    if depth == 1 and gate.targets(text):
+    if depth == 1 and _held_targets(cfg, text):
         text = text.rstrip() + gate.HELD_MARK  # humans can see why the receiver did not react
     payload = {
         "channel": channel,

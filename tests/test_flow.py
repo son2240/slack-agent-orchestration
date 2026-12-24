@@ -44,6 +44,17 @@ class Flow(unittest.TestCase):
         self.slack.human("C1", "-&gt; [impl] please fix the typo")  # how Slack delivers a typed "->"
         self.assertEqual([e["kind"] for e in self.scan("impl")], ["human_message"])  # C1 is not impl's home
 
+    def test_urgent_post_to_a_coordinator_is_not_marked_held(self):
+        self.slack.human("C2", "-> [impl] go")
+        self.scan("impl")
+        self.say("impl", "C1", "-> [rev] check")
+        self.scan("rev")  # rev woke from an agent: depth 1
+        self.say("rev", "C1", "-> [lead] [urgent] the build is broken")
+        self.assertNotIn("held", self.slack.channels["C1"][-1]["text"])  # lead is a coordinator: it does wake
+        self.assertEqual([(e["kind"], e["reason"]) for e in self.scan("lead")], [("agent_request", "urgent")])
+        self.say("rev", "C1", "-> [impl] [urgent] also this")  # impl is not a coordinator
+        self.assertIn("held", self.slack.channels["C1"][-1]["text"])
+
     def test_new_human_message_resets_depth(self):
         self.slack.human("C1", "-> [impl] fix the typo")
         self.assertEqual(self.scan("impl")[0]["kind"], "human_message")
