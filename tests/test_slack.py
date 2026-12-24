@@ -25,7 +25,7 @@ def body(data) -> Response:
 
 def http_error(code, retry_after=None) -> urllib.error.HTTPError:
     headers = {} if retry_after is None else {"Retry-After": retry_after}
-    return urllib.error.HTTPError("https://slack.com/api/x", code, "error", headers, None)
+    return urllib.error.HTTPError("https://slack.com/api/x", code, "error", headers, io.BytesIO(b"{}"))
 
 
 class Client(unittest.TestCase):
@@ -71,6 +71,11 @@ class Client(unittest.TestCase):
 
     def test_rate_limit_gives_up_after_three_tries(self):
         self.assertEqual(self.fail(http_error(429), http_error(429), http_error(429)).code, "http_429")
+
+    def test_error_responses_are_closed(self):
+        errors = [http_error(429), http_error(500)]
+        self.fail(*errors)
+        self.assertTrue(all(e.fp.closed for e in errors))
 
     def test_pages_are_oldest_first_with_has_more(self):
         page = body({"ok": True, "messages": [{"ts": "2.000002"}, {"ts": "1.000001"}], "has_more": True})

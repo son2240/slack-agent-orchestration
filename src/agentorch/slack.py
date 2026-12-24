@@ -69,8 +69,10 @@ class SlackClient:
                     data = json.loads(r.read().decode("utf-8"))
                 break
             except urllib.error.HTTPError as e:
+                wait = _retry_after(e.headers)
+                e.close()  # it holds the response and its connection
                 if e.code == 429 and attempt < 2:
-                    time.sleep(_retry_after(e.headers))
+                    time.sleep(wait)
                     continue
                 raise SlackError(f"{method}: HTTP {e.code}", f"http_{e.code}", e.code == 429 or e.code >= 500) from None
             except (OSError, http.client.HTTPException, ValueError) as e:
