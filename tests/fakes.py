@@ -5,13 +5,15 @@ import tempfile
 from pathlib import Path
 
 from agentorch import config
-from agentorch.slack import SlackError
+from agentorch.slack import TRANSIENT_ERRORS, SlackError
 
 HUMAN = "U0HUMAN0001"
 
 
 class FakeSlack:
-    """Top-level messages per channel, thread replies kept apart (like the real API)."""
+    """Top-level messages per channel, thread replies kept apart (like the real API).
+
+    `page_max` imitates Slack returning fewer messages than `limit` while has_more is true."""
 
     def __init__(self, clock):
         self.clock = clock
@@ -19,25 +21,32 @@ class FakeSlack:
         self.threads: dict[tuple[str, str], list[dict]] = {}
         self.errors: dict[str, str] = {}
         self.calls: list[tuple] = []
+        self.page_max: int | None = None
         self._seq = 0
 
     def _ts(self) -> str:
         self._seq += 1
         return f"{self.clock.now:.0f}.{self._seq:06d}"
 
+    def _page(self, limit):
+        return min(limit, self.page_max or limit)
+
     def history(self, channel, oldest=None, latest=None, limit=100):
         self.calls.append(("history", channel, oldest, latest))
         if channel in self.errors:
-            raise SlackError(f"conversations.history: {self.errors[channel]}")
+            code = self.errors[channel]
+            raise SlackError(f"conversations.history: {code}", code, code in TRANSIENT_ERRORS)
         msgs = [m for m in self.channels.get(channel, [])
                 if (oldest is None or float(m["ts"]) > float(oldest)) and (latest is None or float(m["ts"]) < float(latest))]
-        return [dict(m) for m in msgs[-limit:]]  # the newest `limit`, oldest first
+        page = msgs[-self._page(limit):] if msgs else []  # the newest ones, oldest first
+        return [dict(m) for m in page], len(msgs) > len(page)
 
     def replies(self, channel, ts, oldest=None, limit=200):
         self.calls.append(("replies", channel, ts, oldest))
         parent = next(m for m in self.channels[channel] if m["ts"] == ts)
         rs = [m for m in self.threads.get((channel, ts), []) if oldest is None or float(m["ts"]) > float(oldest)]
-        return [dict(parent)] + [dict(m) for m in rs[:limit]]
+        page = rs[:self._page(limit)]  # the oldest ones first, like conversations.replies
+        return [dict(parent)] + [dict(m) for m in page], len(rs) > len(page)
 
     def _add(self, m):
         ch, parent = m["channel"], m.get("thread_ts")

@@ -54,6 +54,15 @@ class Threads(Base):
         clock.sleep(1)
         self.assertEqual(watch.scan(cfg, slack, "impl", clock()), [])
 
+    def test_long_thread_is_read_in_pages(self):
+        parent = self.slack.human("C2", "-> [impl] start")
+        self.scan("impl")
+        self.slack.page_max = 2  # Slack hands back two replies per call and says has_more
+        for i in range(5):
+            self.slack.human("C2", f"-> [impl] step {i}", thread_ts=parent["ts"])
+        texts = [e["text"] for _ in range(3) for e in self.scan("impl")]
+        self.assertEqual(texts, [f"-> [impl] step {i}" for i in range(5)])
+
 
 class Gaps(Base):
     def setUp(self):
@@ -68,6 +77,13 @@ class Gaps(Base):
         self.assertEqual(texts, sorted(f"-> [impl] item {i}" for i in range(7)))
         self.assertTrue(any(e["kind"] == "notice" and "backlog" in e["text"] for e in first))
         self.assertEqual(state.read(self.cfg.state_dir, "impl")["gaps"], {})
+
+    def test_short_page_from_slack_is_backfilled(self):
+        self.slack.page_max = 2  # fewer than history_window, although more messages exist
+        for i in range(3):
+            self.slack.human("C2", f"-> [impl] item {i}")
+        texts = [e["text"] for e in self.scan("impl") + self.scan("impl") if e["kind"] == "human_message"]
+        self.assertEqual(sorted(texts), [f"-> [impl] item {i}" for i in range(3)])
 
     def test_merge_gaps(self):
         self.assertEqual(watch.merge_gaps([["5", "9"], ["1", "3"], ["2", "4"], ["7", "7"], "junk"]),
@@ -161,6 +177,13 @@ class Notices(Base):
         first, second = self.scan("rev"), self.scan("rev")
         self.assertEqual([e["kind"] for e in first], ["notice"])
         self.assertEqual(second, [])
+
+    def test_transient_errors_are_retried_without_a_notice(self):
+        self.slack.errors["C3"] = "ratelimited"
+        self.assertEqual(self.scan("rev"), [])
+        del self.slack.errors["C3"]
+        self.slack.human("C3", "-> [rev] still there?")
+        self.assertEqual([e["kind"] for e in self.scan("rev")], ["human_message"])
 
     def test_quiet_wrapper_does_not_wake_on_notices(self):
         self.slack.errors["C3"] = "not_in_channel"

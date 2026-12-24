@@ -16,9 +16,9 @@ What a round does:
   * reads the newest `history_window` messages of each channel; anything newer than
     the cursor is new
   * checks threads in that window and reads new replies (conversations.replies)
-  * if a burst overflowed the window, records the missing span as a gap and fills it
-    with a few bounded extra calls per round, so nothing is skipped and the API
-    budget stays predictable
+  * if every message it got is new (a burst overflowed the window, or Slack returned a
+    short page), records the unread span as a gap and fills it with a few bounded extra
+    calls per round, so nothing is skipped and the API budget stays predictable
   * a router copies posts for inbox-only agents into their file inbox
   * reads its own file inbox (inbox-only agents do nothing else, with no Slack calls)
   * writes a heartbeat (`alive_at`) so routers can cover it when it is offline
@@ -34,7 +34,6 @@ from .config import Config
 from .slack import SlackError
 
 ACTIONABLE = frozenset({"human_message", "agent_request", "offline_cover"})
-NOT_MEMBER = ("not_in_channel", "channel_not_found", "is_archived")
 FILE_ID_RE = re.compile(r"^F[A-Z0-9]{6,20}$")
 MIME_RE = re.compile(r"^[a-z]+/[a-z0-9.+-]{1,80}$")
 FILES_MAX = 10
@@ -117,10 +116,10 @@ class _Round:
     def read_channel(self, ch: str) -> None:
         window = self.cfg.watch["history_window"]
         try:
-            msgs = self.client.history(ch, limit=window)
+            msgs, _ = self.client.history(ch, limit=window)
         except SlackError as e:
-            if any(code in str(e) for code in NOT_MEMBER):
-                self.notice_once(ch, f"cannot read channel {ch}: {e}")
+            if not e.transient:  # not_in_channel, missing_scope, invalid_auth...: a human has to act
+                self.notice_once(f"read:{ch}:{e.code}", f"cannot read channel {ch}: {e}")
             return  # transient errors: try again next round
         cursor = self.st["cursors"].get(ch)
         if cursor is None:  # first run: start from now, do not replay history
@@ -131,8 +130,9 @@ class _Round:
             return
         new = [m for m in msgs if float(m["ts"]) > float(cursor)]
         new_ts = {m["ts"] for m in new}
-        if len(msgs) >= window and new and new[0] is msgs[0]:
-            # the whole window is new: messages between the cursor and the oldest one we got were skipped
+        if new and len(new) == len(msgs):
+            # Everything we got is new, so the span between the cursor and the oldest message is
+            # unread: a burst overflowed the window, or Slack returned a short page (it may).
             self.st["gaps"][ch] = merge_gaps((self.st["gaps"].get(ch) or []) + [[cursor, msgs[0]["ts"]]])
         for m in msgs:
             if m["ts"] in new_ts:
@@ -147,14 +147,17 @@ class _Round:
         if not latest or (prev is not None and float(latest) <= float(prev)):
             return
         try:
-            replies = self.client.replies(ch, m["ts"], oldest=prev or m["ts"])
+            replies, more = self.client.replies(ch, m["ts"], oldest=prev or m["ts"])
         except SlackError:
             return  # not recorded: retried next round
+        last = None
         for r in replies:
             if r["ts"] == m["ts"] or (prev and float(r["ts"]) <= float(prev)):
                 continue
             self.handle(r, ch, m["ts"])
-        self.st["threads"][key] = latest
+            last = r["ts"]
+        # a long thread arrives in pages: the next round goes on after the last reply read
+        self.st["threads"][key] = last if more and last else latest
 
     def backfill(self) -> None:
         window, budget = self.cfg.watch["history_window"], self.cfg.watch["backfill_calls"]
@@ -166,15 +169,15 @@ class _Round:
                     continue
                 self.extra_calls += 1
                 try:
-                    msgs = self.client.history(ch, oldest=lo, latest=hi, limit=window)
+                    msgs, more = self.client.history(ch, oldest=lo, latest=hi, limit=window)
                 except SlackError:
                     left.append([lo, hi])
                     continue
                 for m in msgs:
                     self.handle(m, ch, None)
                     self.check_thread(m, ch)
-                if len(msgs) >= window:  # still more inside the span: keep the older part
-                    left.append([lo, msgs[0]["ts"]])
+                if more:  # Slack has more inside the span: keep the part older than this page
+                    left.append([lo, msgs[0]["ts"] if msgs else hi])
             if left:
                 self.st["gaps"][ch] = merge_gaps(left)
             else:
