@@ -1,18 +1,41 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentorch"
-version = "0.2.0"
-description = "Coordinate AI coding agents through Slack with loop prevention and a shared task ledger"
+version = "0.1.0"
+description = "Coordinate AI coding agents through one Slack workspace without runaway agent-to-agent loops"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "son2240" }]
+keywords = ["ai-agents", "multi-agent", "claude-code", "codex", "slack", "orchestration"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development",
+]
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/son2240/slack-agent-orchestration"
+Changelog = "https://github.com/son2240/slack-agent-orchestration/blob/main/CHANGELOG.md"
 
 [project.scripts]
 agentorch = "agentorch.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
