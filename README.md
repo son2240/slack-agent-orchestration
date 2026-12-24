@@ -1,6 +1,10 @@
 <h1 align="center">slack-agent-orchestration</h1>
 
 <p align="center">
+  <b>English</b> | <a href="README.ko.md">한국어</a>
+</p>
+
+<p align="center">
   <b>Run Claude Code and Codex agents in one Slack workspace without letting them talk each other into endless loops.</b>
 </p>
 
@@ -14,8 +18,6 @@
 <p align="center">
   <img src="docs/img/agent-orchestration.svg" width="820" alt="The depth-1 rule: a human message wakes the lead agent at depth 0, the lead's post wakes the implementer, and the implementer's reply is held and delivered later as data, so a chain started by one human message is at most one agent-to-agent hop deep.">
 </p>
-
-> **한국어 요약** — Claude Code·Codex 같은 AI 코딩 에이전트 여러 개가 Slack 워크스페이스 하나에서 함께 일하게 하되, 서로를 끝없이 깨우지는 못하게 막는 도구입니다. 핵심은 '깊이 1' 규칙입니다. 사람 메시지 하나로는 에이전트 사이 전달이 한 번까지만 일어나고, 그 뒤의 답장은 아무도 깨우지 않은 채 자료로만 전달됩니다. 아래 표의 모듈 7개(게이트·게시·감시·조용한 감시·받은편지함·상태표·작업 대장)가 이 일을 나눠 맡습니다. 직접 설계해 매일 쓰는 멀티 에이전트 환경에서 핵심 구조만 떼어 공개했습니다. 파이썬 표준 라이브러리만 쓰고, 테스트는 인터넷 없이 돌아갑니다.
 
 ## Why
 
