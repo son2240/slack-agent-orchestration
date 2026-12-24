@@ -22,7 +22,13 @@ class FakeSlack:
         self.errors: dict[str, str] = {}
         self.calls: list[tuple] = []
         self.page_max: int | None = None
+        self.auth_error: str | None = None
         self._seq = 0
+
+    def bot_id(self):
+        if self.auth_error:
+            raise SlackError(f"auth.test: {self.auth_error}", self.auth_error, self.auth_error in TRANSIENT_ERRORS)
+        return "B0BOT"  # the shared bot: every post() below carries it
 
     def _ts(self) -> str:
         self._seq += 1

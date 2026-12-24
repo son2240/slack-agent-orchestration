@@ -78,6 +78,17 @@ class Client(unittest.TestCase):
             msgs, more = self.client.history("C1", limit=2)
         self.assertEqual(([m["ts"] for m in msgs], more), (["1.000001", "2.000002"], True))
 
+    def test_bot_id_is_asked_once(self):
+        with mock.patch("urllib.request.urlopen", return_value=body({"ok": True, "bot_id": "B0BOT"})) as m:
+            self.assertEqual((self.client.bot_id(), self.client.bot_id()), ("B0BOT", "B0BOT"))
+        self.assertEqual(m.call_count, 1)
+
+    def test_token_without_a_bot_is_refused(self):
+        with mock.patch("urllib.request.urlopen", return_value=body({"ok": True, "user_id": "U1"})):
+            with self.assertRaises(SlackError) as cm:
+                self.client.bot_id()
+        self.assertEqual(cm.exception.code, "no_bot_id")
+
     def test_token_is_required_and_hidden(self):
         with self.assertRaises(SlackError):
             SlackClient("xoxp-user-token")

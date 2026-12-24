@@ -116,6 +116,17 @@ class _Round:
         self.home = self.agent.channels[0] if self.agent.channels else None
         self.inbox_agents = [a.name for a in cfg.agents.values() if a.inbox_only and a.name != me]
         self.extra_calls = 0
+        self.bot_id: str | None = None
+
+    def identify_bot(self) -> bool:
+        """Learn the shared bot's id. Only posts that carry it can speak for an agent."""
+        try:
+            self.bot_id = self.client.bot_id()
+        except SlackError as e:
+            if not e.transient:
+                self.notice_once(f"auth:{e.code}", f"cannot identify the bot: {e}")
+            return False  # read nothing rather than trust any bot; retried next round
+        return True
 
     # -- channel reading ---------------------------------------------------
     def read_channel(self, ch: str) -> None:
@@ -222,6 +233,13 @@ class _Round:
         poster = self.cfg.agent_by_display(m.get("username") or "")
         if poster is None:
             return
+        if m.get("bot_id") != self.bot_id:
+            # Another app or webhook wearing an agent's name. Its metadata could claim any
+            # depth, so it is neither judged nor routed.
+            bot = m.get("bot_id") or "none"
+            self.notice_once(f"impostor:{bot}", f"ignored a post by another app (bot {bot}) that uses the agent "
+                             f"name {poster.display_name!r}", repeat_after=86400)
+            return
         if self.agent.router:  # the router's own posts are routed too
             self.route(m, ch, thread_ts, "agent", addressed - {poster.name})
         if poster.name != self.me and self.me in addressed:
@@ -317,7 +335,7 @@ class _Round:
 def scan(cfg: Config, client, me: str, now: float | None = None) -> list[dict]:
     """One round for one agent: read, judge, update state, return events."""
     r = _Round(cfg, client, me, now or time.time())
-    if not r.agent.inbox_only:
+    if not r.agent.inbox_only and r.identify_bot():
         for ch in r.agent.channels:
             r.read_channel(ch)
         r.backfill()

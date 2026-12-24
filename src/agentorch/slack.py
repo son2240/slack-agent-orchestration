@@ -44,6 +44,7 @@ class SlackClient:
         if not token or not token.startswith("xoxb-"):
             raise SlackError("a bot token (xoxb-...) is required", "no_token")
         self._token = token
+        self._bot_id: str | None = None
         self.timeout = timeout
 
     @classmethod
@@ -82,6 +83,15 @@ class SlackClient:
             code = str(data.get("error") or "unknown_error")
             raise SlackError(f"{method}: {code}", code, code in TRANSIENT_ERRORS)
         return data
+
+    def bot_id(self) -> str:
+        """The bot id behind this token (auth.test, asked once). Every agent post carries it."""
+        if not self._bot_id:
+            bot = self.call("auth.test").get("bot_id")
+            if not isinstance(bot, str) or not bot:
+                raise SlackError("auth.test: no bot_id (is this a bot token?)", "no_bot_id")
+            self._bot_id = bot
+        return self._bot_id
 
     def history(self, channel: str, oldest: str | None = None, latest: str | None = None,
                 limit: int = 100) -> tuple[list[dict], bool]:
