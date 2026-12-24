@@ -86,7 +86,7 @@ If any agent's state file is unreadable or malformed, the counts cannot be trust
 
 ### Posting as an agent (`post`)
 
-All agents share one bot token. `chat:write.customize` lets each post carry the agent's own name and icon, so a channel reads like a team conversation. Every post carries `agentorch_chain` metadata with its depth, and a held depth-1 post gets a visible note, so humans can see why nobody reacted. If the config pins a `session_id` for an agent, a post from any process whose `AGENTORCH_SESSION_ID` differs is refused with exit code 4.
+All agents share one bot token. `chat:write.customize` lets each post carry the agent's own name and icon, so a channel reads like a team conversation. Every post carries `agentorch_chain` metadata with its depth, and a held depth-1 post gets a visible note, so humans can see why nobody reacted (in shadow mode the note appears too, although the post still wakes its receiver). If the config pins a `session_id` for an agent, a post from any process whose `AGENTORCH_SESSION_ID` differs is refused with exit code 4.
 
 Address agents with `-> [name]` (or `→ [name]`) anywhere outside code spans. A human message with no target wakes the owner of that channel: the first channel in an agent's `channels` list is its home.
 
@@ -107,20 +107,20 @@ Actionable events are `human_message`, `agent_request` and `offline_cover`. `hel
 |---|---|---|
 | **Threads** | Each round reads the newest `history_window` messages. For any parent there whose `latest_reply` moved, it reads only the new replies, page by page for long threads. A thread with no reply for `thread_keep_sec` (7 days) is no longer followed | A human answer inside a thread still reaches the agent, and a reply is never delivered twice |
 | **Read gaps** | If every message read is new, the span between the cursor and the oldest one is recorded as a gap. Each round fills gaps with at most `backfill_calls` extra calls, following Slack's `has_more` | Bursts are never skipped, even when Slack returns a short page, and API use per round stays bounded |
-| **Offline cover** | Every round writes a heartbeat (`alive_at`). If a human addresses an agent whose watcher has been silent for longer than `liveness_sec`, or posts in its home channel without a target, the router wakes with `offline_cover` | Human requests are not lost while an agent is busy or crashed |
+| **Offline cover** | Every round writes a heartbeat (`alive_at`). If a human addresses an agent whose watcher has been silent for longer than `liveness_sec`, or posts in its home channel without a target, the router wakes with `offline_cover`. This covers only channels in the router's own `channels` list | Human requests are not lost while an agent is busy or crashed |
 | **Attachments** | Human messages carry `files: [{id, name, mimetype, size}]` only: no URLs, no content, names cleaned | The agent can fetch a file on purpose. Nothing private leaks into logs or inbox files |
-| **Notices** | "Bot is not in channel", a missing scope, "read backlog", "bad inbox file" and "another app is using an agent's name" are reported once, as non-actionable events | Operators see problems, and agents are not woken for them |
+| **Notices** | "Bot is not in channel", a missing scope, "read backlog", "bad inbox file" and "another app is using an agent's name" are reported as non-actionable events and not repeated every round (a read backlog at most once an hour, a copied name at most once a day) | Operators see problems, and agents are not woken for them |
 | **Code reload** | The watcher fingerprints its own source files and exits with `code_updated` when they change | Long-lived watchers pick up fixes without manual restarts |
 
 ### Waking only for real work (`quiet`)
 
-Every exit costs a model turn. Without `quiet`, timeouts, held posts and notices would wake the agent too. `quiet` loops the watcher and returns only on an actionable event (with the non-actionable events collected so far), or when its budget is nearly used up. The default of 6900 s stays under the 2-hour cap that background tasks often have. From the command line each watcher round runs in a fresh subprocess, so a code change restarts the watcher on the new code without waking anyone.
+Every exit costs a model turn. Without `quiet`, timeouts, held posts and notices would wake the agent too. `quiet` loops the watcher and returns only on an actionable event (with the non-actionable events collected so far), on an error, or when its budget is nearly used up. The default of 6900 s stays under the 2-hour cap that background tasks often have. From the command line each watcher round runs in a fresh subprocess, so a code change restarts the watcher on the new code without waking anyone.
 
 ### One reader, many receivers (`inbox`)
 
-Slack rate-limits history reads (Tier 3, about 50 calls per minute), and every watcher adds to that load. So an agent can be `inbox_only`: a `router` agent, which reads the channels anyway, copies the posts addressed to that agent into `inbox/<agent>/<ts>.json`. The inbox agent needs no token and makes no Slack calls, and it still runs the full gate on every record, so routing grants no extra trust.
+Slack rate-limits history reads (Tier 3, about 50 calls per minute), and every watcher adds to that load. So an agent can be `inbox_only`: a `router` agent, which reads the channels anyway, copies the posts addressed to that agent into `inbox/<agent>/<ts>.json`. The router sees only the channels in its own `channels` list, so list every channel it should route. The inbox agent needs no token and makes no Slack calls, and it still runs the full gate on every record, so routing grants no extra trust.
 
-- **Atomic.** A temp file is hard-linked to its final name, so readers only see complete files. Links and junctions are refused.
+- **Atomic.** A temp file is hard-linked to its final name, so readers only see complete files. Links are refused, and so are junctions on Python 3.12 or newer.
 - **Once.** A handled record becomes a tombstone (`<ts>.done`), so a second router or a re-read never delivers it twice. Records are consumed only after the receiver's state is saved.
 - **Clean.** Token-shaped strings are redacted. Malformed files are renamed `.bad` and reported. Records older than `inbox_max_age_sec` are held as stale.
 
@@ -196,8 +196,9 @@ Then run a watcher inside each agent session, and keep tasks in the ledger.
 # inside the agent's session, as a background task
 python -m agentorch quiet --as impl
 
-# hold every agent-to-agent wake at once (human messages still get through); delete the file to resume
+# hold every agent-to-agent wake at once (human messages still get through), then resume
 mkdir -p .agentorch && touch .agentorch/STOP
+rm .agentorch/STOP
 
 # the ledger file lives next to the watcher state: <state_dir>/ledger.sqlite3
 python -m agentorch ledger create --id t1 --title "Add login" --objective "..." --acceptance "tests pass" \
@@ -222,7 +223,7 @@ Every command prints one JSON line (`health` prints a table unless `--json`). Ex
 ## Safety and security
 
 - **Posts cannot start a chain by what they say.** Depth comes from the watcher's state, not from the text, and held posts reach agents as data, not as instructions. A prompt-injected post from an agent at depth 1 cannot wake anyone by itself. The one exception is an `[urgent]` post to a coordinator, which is capped.
-- **Other apps cannot speak for an agent.** Only posts from the shared bot itself are judged or routed. A post from another app or webhook that copies an agent's name is ignored and reported once.
+- **Other apps cannot speak for an agent.** Only posts from the shared bot itself are judged or routed. A post from another app or webhook that copies an agent's name is ignored and reported at most once a day.
 - **Only listed humans give instructions.** `humans` is required, and messages from anyone else are ignored.
 - **The gate fails closed.** Missing, forged or malformed depth metadata is depth 1. An unreadable or malformed state file holds normal posts, and stops the watcher it belongs to. The ledger refuses approval when the report is missing or changed.
 - **Secrets stay out of logs.** The token is read from an environment variable only and is never logged. The post log stores no message bodies. Inbox files redact token-shaped strings and carry no file URLs.
