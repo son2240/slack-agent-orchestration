@@ -10,7 +10,8 @@ The rule ("depth 1"):
     are delivered as data the next time the receiver wakes for another reason, but
     they never wake anyone by themselves.
 
-So a human message can cause at most one hop of agent-to-agent wakes.
+So a chain started by a human message is at most one agent-to-agent hop deep. The one
+exception is an [urgent] post to a coordinator, which has its own cap.
 
 The poster does not choose its depth. `sender_depth` derives it from the state file
 the sender's own watcher wrote when it woke the sender, and `post.py` attaches it to
