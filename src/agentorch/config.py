@@ -2,7 +2,8 @@
 
 The config is one JSON file (see config.example.json). It names every agent that
 may post through the shared Slack bot, the channels each agent watches, the human
-users whose messages count as "human activity", and the loop-prevention limits.
+users whose messages count as human (required: nobody else can instruct an agent
+or reset the chain depth), and the loop-prevention limits.
 """
 from __future__ import annotations
 
@@ -41,6 +42,10 @@ DEFAULT_WATCH = {
 
 
 class ConfigError(ValueError):
+    pass
+
+
+class ConfigNotFound(ConfigError):
     pass
 
 
@@ -101,28 +106,57 @@ def validate_limits(raw: dict | None) -> dict:
     return out
 
 
+def config_path(path: str | os.PathLike | None = None) -> Path:
+    return Path(path or os.environ.get(CONFIG_ENV) or "agentorch.json")
+
+
 def load(path: str | os.PathLike | None = None) -> Config:
-    path = Path(path or os.environ.get(CONFIG_ENV) or "agentorch.json")
+    path = config_path(path)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise ConfigError(f"config not found: {path} (copy config.example.json)") from None
+        raise ConfigNotFound(f"config not found: {path} (copy config.example.json)") from None
+    except (OSError, ValueError) as e:
+        raise ConfigError(f"cannot read config {path}: {e}") from None
     return from_dict(raw, base=path.parent)
 
 
+def _strings(value, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+        raise ConfigError(f"{where} must be a list of strings")
+    return tuple(value)
+
+
+def _text(a: dict, key: str, default: str, where: str) -> str:
+    value = a.get(key, default)
+    if not isinstance(value, str):
+        raise ConfigError(f"{where}.{key} must be a string")
+    return value
+
+
 def from_dict(raw: dict, base: Path | None = None) -> Config:
+    if not isinstance(raw, dict):
+        raise ConfigError("config must be a JSON object")
     base = base or Path.cwd()
+    entries = raw.get("agents") or {}
+    if not isinstance(entries, dict):
+        raise ConfigError("agents must map agent names to settings")
     agents = {}
-    for name, a in (raw.get("agents") or {}).items():
+    for name, a in entries.items():
         name = name.lower()
         if not NAME_RE.match(name):
             raise ConfigError(f"bad agent name: {name!r}")
+        if name in agents:
+            raise ConfigError(f"duplicate agent name: {name!r}")
+        if not isinstance(a, dict):
+            raise ConfigError(f"agents.{name} must be an object")
+        where = f"agents.{name}"
         agents[name] = Agent(
             name=name,
-            display_name=a.get("display_name") or name,
-            icon_emoji=a.get("icon_emoji", ""),
-            session_id=a.get("session_id", ""),
-            channels=tuple(a.get("channels") or ()),
+            display_name=_text(a, "display_name", "", where) or name,
+            icon_emoji=_text(a, "icon_emoji", "", where),
+            session_id=_text(a, "session_id", "", where),
+            channels=_strings(a.get("channels") or [], f"{where}.channels"),
             coordinator=bool(a.get("coordinator", False)),
             router=bool(a.get("router", False)),
             inbox_only=bool(a.get("inbox_only", False)),
@@ -134,13 +168,16 @@ def from_dict(raw: dict, base: Path | None = None) -> Config:
     displays = [a.display_name for a in agents.values()]
     if len(set(displays)) != len(displays):
         raise ConfigError("display_name must be unique (it identifies the poster)")
+    humans = _strings(raw.get("humans") or [], "humans")
+    if not humans:  # fail closed: an empty list must not mean "everyone in the workspace"
+        raise ConfigError("humans is empty: list the Slack user IDs (U...) whose messages may instruct agents")
     state_dir = Path(raw.get("state_dir") or ".agentorch")
     if not state_dir.is_absolute():
         state_dir = base / state_dir
     kill = state_dir / (raw.get("kill_switch_file") or "STOP")
     return Config(
         agents=agents,
-        humans=frozenset(raw.get("humans") or ()),
+        humans=frozenset(humans),
         limits=validate_limits(raw.get("limits")),
         state_dir=state_dir,
         kill_switch=kill,
