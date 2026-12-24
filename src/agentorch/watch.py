@@ -43,6 +43,11 @@ def _is_bot(m: dict) -> bool:
     return bool(m.get("bot_id")) or m.get("subtype") == "bot_message"
 
 
+def _thread_of(m: dict) -> str | None:
+    """A thread reply also sent to the channel is listed in history too: keep it in its thread."""
+    return m.get("thread_ts") if m.get("subtype") == "thread_broadcast" else None
+
+
 def _is_human(cfg: Config, m: dict) -> bool:
     if _is_bot(m) or not m.get("user") or m.get("subtype") not in (None, "file_share", "thread_broadcast"):
         return False
@@ -136,7 +141,7 @@ class _Round:
             self.st["gaps"][ch] = merge_gaps((self.st["gaps"].get(ch) or []) + [[cursor, msgs[0]["ts"]]])
         for m in msgs:
             if m["ts"] in new_ts:
-                self.handle(m, ch, None)
+                self.handle(m, ch, _thread_of(m))
             self.check_thread(m, ch)
         if new:
             self.st["cursors"][ch] = new[-1]["ts"]
@@ -146,16 +151,25 @@ class _Round:
         prev = self.st["threads"].get(key)
         if not latest or (prev is not None and float(latest) <= float(prev)):
             return
+        horizon = self.now - self.cfg.watch["thread_keep_sec"]
+        if prev is None:
+            if float(latest) <= horizon:
+                return  # quiet for thread_keep_sec: no longer followed, and nothing new in it
+            # Never read, or its cursor expired. Replies older than the horizon were delivered
+            # while the thread was followed, or are too old to act on: never replay them.
+            prev = max(m["ts"], f"{horizon:.6f}", key=float)
         try:
-            replies, more = self.client.replies(ch, m["ts"], oldest=prev or m["ts"])
+            replies, more = self.client.replies(ch, m["ts"], oldest=prev)
         except SlackError:
             return  # not recorded: retried next round
         last = None
         for r in replies:
-            if r["ts"] == m["ts"] or (prev and float(r["ts"]) <= float(prev)):
+            if float(r["ts"]) <= float(prev):  # the parent, or already read
                 continue
-            self.handle(r, ch, m["ts"])
             last = r["ts"]
+            if r.get("subtype") == "thread_broadcast":
+                continue  # also sent to the channel: delivered once, from history
+            self.handle(r, ch, m["ts"])
         # a long thread arrives in pages: the next round goes on after the last reply read
         self.st["threads"][key] = last if more and last else latest
 
@@ -174,7 +188,7 @@ class _Round:
                     left.append([lo, hi])
                     continue
                 for m in msgs:
-                    self.handle(m, ch, None)
+                    self.handle(m, ch, _thread_of(m))
                     self.check_thread(m, ch)
                 if more:  # Slack has more inside the span: keep the part older than this page
                     left.append([lo, msgs[0]["ts"] if msgs else hi])
@@ -293,9 +307,8 @@ class _Round:
             cause = "human" if "human" in self.causes else ("urgent" if "urgent" in self.causes else "agent")
             sender = next((e["from"] for e in self.events if e["kind"] == "agent_request"), None)
             self.st["wake"] = {"cause": cause, "at": self.now, "from": None if cause == "human" else sender}
-        keep = self.cfg.watch["thread_keep_sec"]
-        self.st["threads"] = {k: v for k, v in self.st["threads"].items()
-                              if self.now - float(k.rsplit(":", 1)[1]) < keep}
+        horizon = self.now - self.cfg.watch["thread_keep_sec"]  # forget threads with no recent reply
+        self.st["threads"] = {k: v for k, v in self.st["threads"].items() if float(v) > horizon}
         self.st["alive_at"] = self.now
         state.write(self.cfg.state_dir, self.me, self.st, self.now)
         return self.events

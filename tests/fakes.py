@@ -62,13 +62,17 @@ class FakeSlack:
         self._add(m)
         return {"ok": True, "ts": m["ts"], "channel": payload["channel"]}
 
-    def human(self, channel, text, user=HUMAN, thread_ts=None, files=None):
+    def human(self, channel, text, user=HUMAN, thread_ts=None, files=None, broadcast=False):
         m = {"ts": self._ts(), "user": user, "text": text, "channel": channel}
         if thread_ts:
             m["thread_ts"] = thread_ts
         if files:
             m["files"], m["subtype"] = files, "file_share"
+        if broadcast:  # "also send to channel": the reply is listed in the thread and in history
+            m["subtype"] = "thread_broadcast"
         self._add(m)
+        if broadcast:
+            self.channels[channel].append(m)
         return m
 
 

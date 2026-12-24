@@ -36,7 +36,7 @@ DEFAULT_WATCH = {
     "backfill_calls": 4,          # extra history calls per round to fill read gaps after a burst
     "liveness_sec": 180,          # a watcher silent for longer is considered offline
     "inbox_max_age_sec": 86400,   # routed posts older than this are held, not delivered
-    "thread_keep_sec": 7 * 86400, # stop tracking thread cursors after this
+    "thread_keep_sec": 7 * 86400, # stop following a thread with no reply for this long
 }
 
 

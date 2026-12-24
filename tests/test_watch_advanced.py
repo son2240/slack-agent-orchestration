@@ -54,6 +54,35 @@ class Threads(Base):
         clock.sleep(1)
         self.assertEqual(watch.scan(cfg, slack, "impl", clock()), [])
 
+    def test_old_thread_is_not_replayed_once_its_cursor_expires(self):
+        parent = self.slack.human("C2", "-> [impl] start")
+        self.scan("impl")
+        self.slack.human("C2", "-> [impl] detail", thread_ts=parent["ts"])
+        self.assertEqual(len(self.scan("impl")), 1)
+        self.clock.sleep(self.cfg.watch["thread_keep_sec"] + 1)
+        self.assertEqual([self.scan("impl") for _ in range(3)], [[], [], []])  # was: the reply, every round
+        calls = len(self.slack.calls)
+        self.scan("impl")
+        self.assertNotIn("replies", [c[0] for c in self.slack.calls[calls:]])
+
+    def test_reply_in_a_dormant_thread_is_delivered_once(self):
+        parent = self.slack.human("C2", "-> [impl] start")
+        self.scan("impl")
+        self.slack.human("C2", "-> [impl] old detail", thread_ts=parent["ts"])
+        self.scan("impl")
+        self.clock.sleep(self.cfg.watch["thread_keep_sec"] + 1)
+        self.scan("impl")
+        self.slack.human("C2", "-> [impl] picking this up again", thread_ts=parent["ts"])
+        self.assertEqual([e["text"] for e in self.scan("impl")], ["-> [impl] picking this up again"])
+        self.assertEqual(self.scan("impl"), [])
+
+    def test_reply_also_sent_to_channel_is_delivered_once(self):
+        parent = self.slack.human("C2", "-> [impl] start")
+        self.scan("impl")
+        self.slack.human("C2", "-> [impl] see the thread", thread_ts=parent["ts"], broadcast=True)
+        ev = self.scan("impl") + self.scan("impl")
+        self.assertEqual([(e["kind"], e["thread_ts"]) for e in ev], [("human_message", parent["ts"])])
+
     def test_long_thread_is_read_in_pages(self):
         parent = self.slack.human("C2", "-> [impl] start")
         self.scan("impl")
