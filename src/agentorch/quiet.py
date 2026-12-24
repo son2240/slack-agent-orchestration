@@ -37,8 +37,13 @@ def subprocess_runner(me: str, interval: float, config_path: str | None = None, 
     def runner(timeout: float) -> dict:
         cmd = [python, "-m", "agentorch"] + (["--config", config_path] if config_path else []) + \
               ["watch", "--as", me, "--timeout", str(int(timeout)), "--interval", str(interval)]
-        env = {**os.environ, "PYTHONPATH": src}
-        p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout + 300)
+        pythonpath = os.pathsep.join(x for x in (src, os.environ.get("PYTHONPATH")) if x)  # prepend, keep the rest
+        env = {**os.environ, "PYTHONPATH": pythonpath, "PYTHONIOENCODING": "utf-8"}
+        try:
+            p = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", env=env,
+                               timeout=timeout + 300)
+        except (subprocess.TimeoutExpired, OSError) as e:  # a hung or unstartable watcher: tell the agent
+            return {"type": "error", "agent": me, "error": type(e).__name__}
         lines = [ln for ln in p.stdout.splitlines() if ln.strip()]
         try:
             out = json.loads(lines[-1])

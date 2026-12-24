@@ -1,9 +1,19 @@
-"""Command line: python -m agentorch <post|watch|quiet|health|ledger> ..."""
+"""Command line: python -m agentorch <post|watch|quiet|health|ledger> ...
+
+Every command prints one JSON line (health prints a table unless --json).
+Exit codes:
+  0  ok (for watch and quiet: events, a timeout or a code update)
+  1  the ledger refused the request (`error` names the rule)
+  2  configuration, Slack, state or I/O error (also argparse usage errors)
+  4  the identity check failed: this process is not the agent's registered session
+"""
 from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
+from pathlib import Path
 
 from . import config, health, ledger, post, quiet, state, watch
 from .slack import SlackClient, SlackError
@@ -13,6 +23,16 @@ def _emit(obj) -> None:
     # ASCII JSON survives any console encoding and is lossless for Unicode
     sys.stdout.write(json.dumps(obj, ensure_ascii=True) + "\n")
     sys.stdout.flush()
+
+
+def _ledger_path(a) -> Path:
+    """Next to the watcher state, so every agent finds the same file whatever its working directory."""
+    if a.db:
+        return Path(a.db)
+    try:
+        return config.load(a.config).state_dir / "ledger.sqlite3"
+    except config.ConfigNotFound:
+        return Path(".agentorch") / "ledger.sqlite3"
 
 
 def main(argv=None) -> int:
@@ -38,7 +58,8 @@ def main(argv=None) -> int:
     h.add_argument("--json", action="store_true")
 
     lg = sub.add_parser("ledger", help="shared task ledger")
-    lg.add_argument("--db", default=".agentorch/ledger.sqlite3")
+    lg.add_argument("--db", help="ledger file (default: <state_dir>/ledger.sqlite3 from the config, "
+                                 "or .agentorch/ledger.sqlite3 when there is no config)")
     lsub = lg.add_subparsers(dest="op", required=True)
     lsub.add_parser("status")
     s = lsub.add_parser("show")
@@ -63,7 +84,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "ledger":
-            lgr = ledger.Ledger(a.db)
+            lgr = ledger.Ledger(_ledger_path(a))
             if a.op == "status":
                 _emit(lgr.status())
             elif a.op == "show":
@@ -88,8 +109,9 @@ def main(argv=None) -> int:
             return 0
         if a.cmd == "quiet":  # each round in a fresh subprocess: picks up code changes
             runner = quiet.subprocess_runner(a.agent, a.interval, a.config)
-            _emit(quiet.run(cfg, None, a.agent, budget=a.budget, interval=a.interval, runner=runner))
-            return 0
+            out = quiet.run(cfg, None, a.agent, budget=a.budget, interval=a.interval, runner=runner)
+            _emit(out)
+            return 2 if out.get("type") == "error" else 0
         # inbox-only agents never call Slack and need no token
         client = None if a.cmd == "watch" and cfg.agent(a.agent).inbox_only else SlackClient.from_env(cfg.token_env)
         if a.cmd == "post":
@@ -103,8 +125,8 @@ def main(argv=None) -> int:
     except ledger.LedgerError as e:
         _emit({"ok": False, "error": e.code, "detail": str(e)})
         return 1
-    except (config.ConfigError, SlackError, state.Unreadable) as e:
-        _emit({"ok": False, "error": type(e).__name__, "detail": str(e)})
+    except (config.ConfigError, SlackError, state.Unreadable, OSError, sqlite3.Error) as e:
+        _emit({"ok": False, "error": type(e).__name__, "detail": str(e)})  # never a traceback
         return 2
 
 
