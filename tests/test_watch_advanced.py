@@ -1,10 +1,11 @@
 """Threads, read gaps, inbox routing, offline cover, attachments, code reload, health."""
 import json
 import unittest
+from unittest import mock
 
 from agentorch import gate, health, inbox, post, quiet, state, watch
 
-from fakes import Clock, FakeSlack, make_config
+from fakes import HUMAN, Clock, FakeSlack, make_config
 
 INBOX_AGENT = {"notes": {"display_name": "Notes", "inbox_only": True}}
 
@@ -152,11 +153,53 @@ class Inbox(Base):
         self.assertEqual(ev[0]["kind"], "human_message")
 
     def test_publish_is_idempotent_and_redacts_tokens(self):
-        rec = {"ts": "1800000000.000001", "author": "human", "text": "token xoxb-123-abc", "user": "U0HUMAN0001"}
+        text = "tokens xoxb-123-abc xoxe.xoxp-1-rot xapp-1-A0-lvl"
+        rec = {"ts": "1800000000.000001", "author": "human", "text": text, "user": "U0HUMAN0001"}
         self.assertEqual(inbox.publish(self.cfg.inbox_dir, rec, ["notes"])[0], ["notes"])
         self.assertEqual(inbox.publish(self.cfg.inbox_dir, rec, ["notes"])[0], [])  # already there
         body = inbox.pending(self.cfg.inbox_dir, "notes")[0].read_text(encoding="utf-8")
-        self.assertNotIn("xoxb-123", body)
+        for secret in ("xoxb-123", "xoxp-1-rot", "xapp-1-A0"):
+            self.assertNotIn(secret, body)
+
+    def record(self, text="-> [notes] once", **extra):
+        return {"ts": f"{self.clock.now:.0f}.000777", "author": "human", "text": text, "user": HUMAN, **extra}
+
+    def test_handled_record_is_never_delivered_again(self):
+        rec = self.record()
+        inbox.publish(self.cfg.inbox_dir, rec, ["notes"])
+        self.assertEqual(len(watch.scan(self.cfg, None, "notes", self.clock())), 1)
+        self.assertEqual(inbox.publish(self.cfg.inbox_dir, rec, ["notes"])[0], [])  # e.g. a second router
+        copy = self.cfg.inbox_dir / "notes" / f"{rec['ts']}.json"  # a copy that got past that check
+        copy.write_text(json.dumps(rec), encoding="utf-8")
+        self.assertEqual(watch.scan(self.cfg, None, "notes", self.clock() + 1), [])
+        self.assertEqual(inbox.pending(self.cfg.inbox_dir, "notes"), [])
+
+    def test_records_stay_until_the_state_is_saved(self):
+        inbox.publish(self.cfg.inbox_dir, self.record(), ["notes"])
+        with mock.patch("agentorch.state.write", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                watch.scan(self.cfg, None, "notes", self.clock())
+        self.assertEqual(len(inbox.pending(self.cfg.inbox_dir, "notes")), 1)  # not lost
+        self.assertEqual([e["kind"] for e in watch.scan(self.cfg, None, "notes", self.clock())], ["human_message"])
+
+    def test_tombstones_expire_with_the_stale_limit(self):
+        inbox.publish(self.cfg.inbox_dir, self.record(), ["notes"])
+        watch.scan(self.cfg, None, "notes", self.clock())
+        tombstones = lambda: list((self.cfg.inbox_dir / "notes").glob("*.done"))  # noqa: E731
+        self.assertEqual(len(tombstones()), 1)
+        watch.scan(self.cfg, None, "notes", self.clock() + self.cfg.watch["inbox_max_age_sec"] + 1)
+        self.assertEqual(tombstones(), [])
+
+    def test_routed_attachments_carry_no_urls(self):
+        files = [{"id": "F0ABC12345", "name": "spec.pdf", "url_private": "https://files.example/secret"}]
+        self.slack.human("C1", "-> [notes] see the spec", files=files)
+        self.scan("lead")
+        self.assertNotIn("url_private", inbox.pending(self.cfg.inbox_dir, "notes")[0].read_text(encoding="utf-8"))
+        rec = self.record(files=files)  # and a file written by anything else is cleaned on receipt
+        rec["ts"] = f"{self.clock.now:.0f}.000999"
+        (self.cfg.inbox_dir / "notes" / f"{rec['ts']}.json").write_text(json.dumps(rec), encoding="utf-8")
+        ev = watch.scan(self.cfg, None, "notes", self.clock())
+        self.assertEqual([e["files"] for e in ev], [[{"id": "F0ABC12345", "name": "spec.pdf"}]] * 2)
 
     def test_bad_and_stale_files(self):
         box = self.cfg.inbox_dir / "notes"

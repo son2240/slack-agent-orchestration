@@ -14,6 +14,11 @@ routing never grants extra trust.
 Publishing is atomic: the record is written to a temp file and hard-linked to its
 final name. Readers only ever see complete files, and an existing name means another
 router already delivered it (the same as an exclusive create).
+
+Delivery happens once. The receiver replaces a handled record with a tombstone
+(`<ts>.done`) after saving its state, and keeps it for `inbox_max_age_sec`. A second
+copy (another router, or a router re-reading after a crash) is recognised and dropped.
+A copy older than that is held as stale anyway.
 """
 from __future__ import annotations
 
@@ -24,9 +29,10 @@ from pathlib import Path
 
 TS_RE = re.compile(r"^[0-9]{1,12}\.[0-9]{1,9}$")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-TOKEN_RE = re.compile(r"xox[abposr]-[A-Za-z0-9-]+")
+TOKEN_RE = re.compile(r"(?:xox[a-z](?:\.xox[a-z])?|xapp)-[A-Za-z0-9-]+")  # bot, user, rotating, app-level
 MAX_BYTES = 64 * 1024
 MAX_TEXT = 3000
+DONE = ".done"
 FIELDS = ("ts", "channel", "thread_ts", "username", "bot_id", "user", "text", "metadata", "files", "author")
 
 
@@ -49,7 +55,9 @@ def record(msg: dict, channel: str, thread_ts: str | None, author: str, routed_b
 
 
 def publish(inbox_dir: Path, rec: dict, to: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
-    """Deliver `rec` to each agent. Returns (delivered, [(agent, error)]); never raises."""
+    """Deliver `rec` to each agent. Returns (delivered, [(agent, error)]); never raises.
+
+    A record that is still pending, or was handled already, is not delivered again."""
     made, failed = [], []
     ts = str(rec.get("ts") or "")
     if not TS_RE.match(ts):
@@ -61,6 +69,8 @@ def publish(inbox_dir: Path, rec: dict, to: list[str]) -> tuple[list[str], list[
             b = box(inbox_dir, agent)
             if b is None:
                 raise OSError("inbox_link_refused")
+            if (b / f"{ts}{DONE}").exists():
+                continue  # handled already
             b.mkdir(parents=True, exist_ok=True)
             tmp = b / f"{ts}.{os.getpid()}.tmp"
             tmp.write_bytes(data)
@@ -113,3 +123,32 @@ def quarantine(path: Path) -> None:
         os.replace(path, path.with_suffix(".bad"))
     except OSError:
         pass
+
+
+def delivered(path: Path) -> bool:
+    """Was a record with this name handled already (its tombstone exists)?"""
+    return path.with_suffix(DONE).exists()
+
+
+def consume(path: Path) -> None:
+    """Replace a handled record with its tombstone, so that a later copy is a known duplicate."""
+    try:
+        os.replace(path, path.with_suffix(DONE))
+    except OSError:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def prune(inbox_dir: Path, agent: str, before: float) -> None:
+    """Drop tombstones of records posted before `before`: a copy that old is held as stale anyway."""
+    b = box(inbox_dir, agent)
+    if b is None or not b.is_dir():
+        return
+    for p in b.glob(f"*{DONE}"):
+        if _ts_key(p.stem) < before:
+            try:
+                p.unlink()
+            except OSError:
+                pass
